@@ -104,6 +104,19 @@ How it sends:
   - 14: the publisher runs npm `@openmoq/webtransport` 0.7.0 and the player the fork at `60d877a`.
     Both are draft 18, and the run evidence records both.
 
+**Decisions and known limits** (Ismael, 2026-11-30):
+
+- **No catch-up after a late block.** A block that starts late paces its source from when it actually
+  starts, not from its slot, so its overdue source doesn't go out in a burst. The lag shrinks only by
+  the spare time of later blocks (the period minus the source's share and the encoding).
+- **A `blocked` datagram is lost unseen.** The FAILS datagram writer ignores a `blocked` result from
+  `writeDatagram`: such a datagram is neither sent nor counted as `failed` by the publisher. Known limit.
+- **A late datagram subscription starts at the next block.** A subscription to `src` or a rung whose
+  filter names no start Location starts at the next block whose source hasn't started, the same block
+  for every datagram track, rather than at each track's next group. With several blocks per group
+  (`--gop-frames`), a rung accepted between a block's source and its repair skips that block's repair.
+- **The paced 1080p repeat** is part of the runs under netem loss of 2026-11-30.
+
 ## Publisher options
 
 | Option | Default | What |
