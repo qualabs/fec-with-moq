@@ -367,6 +367,38 @@ class PrioSubscribedTrack(SubscribedTrack):
 _Size = Size     # the name the arrivals pickles of earlier runs refer to
 
 
+def media_schedule(a, total):
+    """pub --media: the block schedule over the mp4's frames, and its catalog. Exits on an option
+    that several blocks per group doesn't take.
+
+    A media publisher always has a source track to offer, so its repair waits for each block's
+    source from the start: a rung subscribed before src would otherwise send at the block's slot,
+    ahead of the source it protects."""
+    from fecmoq.media import MediaBlockSchedule, catalog_json
+    schedule = MediaBlockSchedule(media=a.media, gop_frames=a.gop_frames or None, seed=a.seed,
+                                  n_blocks=total, n_objects=a.objects, gap_s=a.gap,
+                                  rung_fracs=a.rungs)
+    schedule.has_source = True
+    catalog = catalog_json(schedule.media, n_objects=a.objects, gap_s=a.gap, rungs=a.rungs,
+                           symbol_size=fsym.SYMBOL_SIZE, source=SOURCE_TRACK,
+                           object_stride=fmoq.OBJECT_STRIDE, plain=a.plain_track or None)
+    if schedule.blocks_per_group > 1:
+        unsupported = [flag for flag, refused in (
+            (f"--source-mapping {a.source_mapping}", a.source_mapping not in ("group", "object", "datagram")),
+            (f"--repair-mapping {a.repair_mapping}", a.repair_mapping != "datagram"),
+            (f"--mirror-mapping {a.mirror_mapping}", a.mirror_mapping != "none"),
+            ("--repair-ids per-rung", a.repair_ids == "per-rung"),
+            ("--repair-group-per-symbol", a.repair_group_per_symbol)) if refused]
+        if unsupported:
+            sys.exit(f"--gop-frames: several blocks per group doesn't take {', '.join(unsupported)}; "
+                     "it needs group, object or datagram source and datagram repair with global ids")
+    say(f"MEDIA {a.media}: {len(schedule.media.blocks)} blocks of {a.objects}, "
+        f"{schedule.blocks_per_group} per group, codec {schedule.media.codec}, "
+        f"largest frame {schedule.media.largest} B; catalog {len(catalog)} B, "
+        f"plain track {a.plain_track or 'none'}")
+    return schedule, catalog
+
+
 async def run_pub(a):
     """Announce the namespace, then serve each upstream SUBSCRIBE from the relay
     with ONE session-level handler that dispatches on track name -- the same shape
@@ -460,27 +492,7 @@ async def run_pub(a):
     elif getattr(a, "media", None):
         # Shaka phase 2: real LOC frames, blocks of --objects frames,
         # a MoQ group per GOP of --gop-frames (default: one block per GOP)
-        from fecmoq.media import MediaBlockSchedule, catalog_json
-        schedule = MediaBlockSchedule(media=a.media, gop_frames=a.gop_frames or None, seed=a.seed,
-                                      n_blocks=total, n_objects=a.objects, gap_s=a.gap,
-                                      rung_fracs=a.rungs)
-        catalog = catalog_json(schedule.media, n_objects=a.objects, gap_s=a.gap, rungs=a.rungs,
-                               symbol_size=fsym.SYMBOL_SIZE, source=SOURCE_TRACK,
-                               object_stride=fmoq.OBJECT_STRIDE, plain=a.plain_track or None)
-        if schedule.blocks_per_group > 1:
-            unsupported = [flag for flag, refused in (
-                (f"--source-mapping {a.source_mapping}", a.source_mapping not in ("group", "object", "datagram")),
-                (f"--repair-mapping {a.repair_mapping}", a.repair_mapping != "datagram"),
-                (f"--mirror-mapping {a.mirror_mapping}", a.mirror_mapping != "none"),
-                ("--repair-ids per-rung", a.repair_ids == "per-rung"),
-                ("--repair-group-per-symbol", a.repair_group_per_symbol)) if refused]
-            if unsupported:
-                sys.exit(f"--gop-frames: several blocks per group doesn't take {', '.join(unsupported)}; "
-                         "it needs group, object or datagram source and datagram repair with global ids")
-        say(f"MEDIA {a.media}: {len(schedule.media.blocks)} blocks of {a.objects}, "
-            f"{schedule.blocks_per_group} per group, codec {schedule.media.codec}, "
-            f"largest frame {schedule.media.largest} B; catalog {len(catalog)} B, "
-            f"plain track {a.plain_track or 'none'}")
+        schedule, catalog = media_schedule(a, total)
     else:
         schedule = fmoq.BlockSchedule(seed=a.seed, n_blocks=total, n_objects=a.objects,
                                       gap_s=a.gap, rung_fracs=a.rungs, gop=a.gop)

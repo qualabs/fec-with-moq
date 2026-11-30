@@ -12,6 +12,7 @@ Run with `python -m pytest tests/ -q` from the repository root. Tests that need 
 | `test_fetch_objects.py` | Repair by FETCH, the publisher's side |
 | `test_fetch_server.py` | FETCH answered by the publisher |
 | `test_stream_source_blocks_per_group.py` | Stream source with several FEC blocks in a MoQ group: block q at Objects q × 256 onwards |
+| `test_media_schedule.py` | The publisher's media schedule: repair waits for its source whatever the SUBSCRIBE order |
 | `test_aiomoqt_compat.py` | The aiomoqt internals this code hooks into still have the shape it expects |
 | `test_three_track_catalog.py` | The three-track catalog: plain track, FEC source and repair tracks, packagingMetadata |
 | `test_ts.py` | MPEG-TS: objects and groups, PAT/PMT copies, reassembly with loss, FEC and FETCH, the publisher's session watchdog |
