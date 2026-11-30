@@ -1,5 +1,6 @@
 // The block schedule against the reference vectors (schedule-vectors.json): rung slices, addresses,
 // the GOP cut, and two blocks' source and repair objects; plus the inverse Playa applies to an object's (group, object).
+// The vectors are generated from the Python reference implementation (fecmoq) by scripts/fec_schedule_vectors.py.
 //
 //   node --test test/schedule.test.ts
 

@@ -1,6 +1,7 @@
 // packRepairObject against the reference repair objects in encoder-vectors.json, byte for byte;
 // round trips through parseRepairObject; and a whole block from source objects to repair objects on
 // the wire and back through the decoder.
+// The vectors are generated from the Python reference implementation (fecmoq) by scripts/fec_encoder_vectors.py.
 //
 //   node --test test/wire.test.ts
 

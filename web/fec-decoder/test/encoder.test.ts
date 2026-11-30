@@ -1,5 +1,6 @@
 // The encoder against ISA-L's repair, byte for byte: the reference vectors in vectors.json,
 // media-vectors*.json and encoder-vectors.json. Then round trips through the decoder.
+// The vectors are generated from the Python reference implementation (fecmoq) by scripts/fec_vectors.py, scripts/fec_media_vectors.py and scripts/fec_encoder_vectors.py.
 //
 //   node --test test/encoder.test.ts
 

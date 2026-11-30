@@ -66,7 +66,7 @@ npm run typecheck
 npm test                           # node --test (Node >= 23.6 runs .ts directly)
 ```
 
-The tests run against reference vectors in `test/`:
+The tests run against reference vectors in `test/`, generated from the Python reference implementation (fecmoq) by the `scripts/*_vectors.py` generators at the repository root (each file's `generator` field names its script):
 
 - `vectors.json`: blocks k = 5, 20 and two larger blocks (k = 125 and 129, 57 repair symbols = three
   rungs of 19), each with: no loss, random erasures, maximum erasure (e = m), too many erasures

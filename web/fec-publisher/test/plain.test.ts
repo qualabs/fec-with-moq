@@ -1,6 +1,7 @@
 // The plain `video` track against the reference vectors: plain-vectors.json (a block per group) and
 // plain-vectors-gop24.json (two blocks per group) hold the objects of the first blocks of a clip and
 // the frames they carry.
+// The vectors are generated from the Python reference implementation (fecmoq) by scripts/fec_plain_vectors.py.
 //
 //   node --test test/plain.test.ts
 

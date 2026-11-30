@@ -148,6 +148,8 @@ npm run typecheck
 npm test           # node --test; the mp4 test needs ffmpeg with libsvtav1, else it is skipped
 ```
 
+The reference vectors (`test/plain-vectors*.json`, and `web/fec-decoder/test/media-vectors.json`) are generated from the Python reference implementation (fecmoq) by `scripts/fec_plain_vectors.py` and `scripts/fec_media_vectors.py` at the repository root.
+
 ## Run it against a local moqx
 
 Node 24 runs the `.ts` files directly. One terminal per long-running command.

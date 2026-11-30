@@ -1,5 +1,6 @@
 // The three-track catalog against the reference vectors (catalog-vectors.json), byte for byte; and
 // Playa's fecInfoFromCatalog on it.
+// The vectors are generated from the Python reference implementation (fecmoq) by scripts/fec_catalog_vectors.py.
 //
 //   node --test test/catalog.test.ts
 

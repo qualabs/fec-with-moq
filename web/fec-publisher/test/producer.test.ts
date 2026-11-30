@@ -1,6 +1,7 @@
 // The publisher's object production against the reference vectors: web/fec-decoder's
 // media-vectors.json holds real AV1 frames, their LOC objects, the src datagrams and the repair
 // datagrams of three 0.15 rungs.
+// The vectors are generated from the Python reference implementation (fecmoq) by scripts/fec_media_vectors.py.
 //
 //   node --test test/producer.test.ts
 
