@@ -140,11 +140,16 @@ class BlockSchedule:
     blocks_per_group = 1
 
     def address(self, b: int, j: int) -> tuple[int, int, bool]:
-        """(group, object, starts a group) of symbol j of block b, source or repair."""
+        """(group, object, starts a group) of item j of block b: a source object (stream source),
+        a source symbol (datagram source) or a repair symbol."""
         if self.blocks_per_group == 1:
             return b, j, j == 0
         q = b % self.blocks_per_group
         return b // self.blocks_per_group, q * OBJECT_STRIDE + j, q == 0 and j == 0
+
+    def block_ends_group(self, b: int) -> bool:
+        """Block b is its group's last: a stream per group closes after it."""
+        return (b + 1) % self.blocks_per_group == 0
 
     def repair_address(self, b: int, n: int, j: int) -> tuple[int, int, bool]:
         """(group, object, starts a group) of a rung's n-th repair symbol of block b, global
@@ -318,7 +323,8 @@ class SourceTrack(PublishedTrack):
             await sch.slot(b)
             for i, obj in enumerate(sch.begin_block(b)):
                 await self._spread_wait(b, i)
-                await out.write(b, i, obj, group_start=(i == 0))
+                g, o, first = sch.address(b, i)
+                await out.write(g, o, obj, group_start=first)
                 sch.object_written(b, i)
             sch.finish_block(b)
             await sch.release_after_source(b, out)
@@ -737,17 +743,16 @@ def track_objects(sch, spec: FetchSpec, b: int) -> list[tuple]:
     out = []
     if spec.kind == "source" and spec.source_mapping in ("group", "object", "object-datagram"):
         objs = sch.block(b)
-        # (group, object) from the schedule: (b, i) for one block per group; the TS schedule
-        # (fecmoq.ts_moq) puts several variable-length blocks in a group
+        # (group, object) from the schedule, as the live track writes them: (b, i) for one block
+        # per group; the GOP media schedule and the TS schedule put several blocks in a group
         g = o = None
         for i, obj in enumerate(objs):
-            g, o, _ = sch.address(b, i) if hasattr(sch, "group_of") else (b, i, i == 0)
+            g, o, _ = sch.address(b, i)
             out.append((g, o, {"group": 0, "object": o, "object-datagram": None}[spec.source_mapping],
                         obj, None))
-        ends = getattr(sch, "block_ends_group", None)
-        if spec.source_mapping == "group" and objs and (ends is None or ends(b)):
+        if spec.source_mapping == "group" and objs and sch.block_ends_group(b):
             out.append((g, o + 1, 0, b"", eog))
-        if spec.source_mapping == "object-datagram" and objs and ends is not None and ends(b):
+        if spec.source_mapping == "object-datagram" and objs and sch.block_ends_group(b):
             out.append((g, o + 1, None, b"", eog))     # the TS source's END_OF_GROUP datagram
         return out
     if spec.kind in ("source", "mirror"):

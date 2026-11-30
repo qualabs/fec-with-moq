@@ -99,6 +99,24 @@ def test_datagram_source_several_blocks_per_group():
     assert {g for g, *_ in got} == {0, 1, 2}
 
 
+@pytest.mark.parametrize("mapping", ["group", "object"])
+def test_stream_source_several_blocks_per_group(mapping):
+    sch = schedule(bpg=2)
+    (writes,) = live(sch, SOURCES[mapping])
+    got = fetched(sch, FetchSpec(kind="source", source_mapping=mapping))
+    assert data(got) == sorted((g, o, p) for g, o, p, _ in writes)
+    assert sorted({o for _, o, *_ in data(got)}) == list(range(12)) + [fmoq.OBJECT_STRIDE + i for i in range(12)]
+    expected_subgroup = {"group": lambda o: 0, "object": lambda o: o}[mapping]
+    assert all(sg == expected_subgroup(o) for _, o, sg, _, st in got if st is None)
+
+
+def test_stream_per_group_ends_only_after_the_groups_last_block():
+    sch = schedule(bpg=2)
+    spec = FetchSpec(kind="source", source_mapping="group")
+    ends = [(b, g, o) for b in range(N_BLOCKS) for g, o, _, _, st in track_objects(sch, spec, b) if st is not None]
+    assert ends == [(1, 0, fmoq.OBJECT_STRIDE + 12), (3, 1, fmoq.OBJECT_STRIDE + 12)]
+
+
 @pytest.mark.parametrize("opts", [
     dict(),
     dict(per_rung_ids=True),

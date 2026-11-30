@@ -467,12 +467,16 @@ async def run_pub(a):
         catalog = catalog_json(schedule.media, n_objects=a.objects, gap_s=a.gap, rungs=a.rungs,
                                symbol_size=fsym.SYMBOL_SIZE, source=SOURCE_TRACK,
                                object_stride=fmoq.OBJECT_STRIDE, plain=a.plain_track or None)
-        if schedule.blocks_per_group > 1 and (
-                a.source_mapping != "datagram" or a.repair_mapping != "datagram"
-                or a.mirror_mapping != "none" or a.repair_ids == "per-rung"
-                or a.repair_group_per_symbol):
-            sys.exit("--gop-frames: several blocks per group is built for datagram source and "
-                     "repair only (no mirror, global repair ids)")
+        if schedule.blocks_per_group > 1:
+            unsupported = [flag for flag, refused in (
+                (f"--source-mapping {a.source_mapping}", a.source_mapping not in ("group", "object", "datagram")),
+                (f"--repair-mapping {a.repair_mapping}", a.repair_mapping != "datagram"),
+                (f"--mirror-mapping {a.mirror_mapping}", a.mirror_mapping != "none"),
+                ("--repair-ids per-rung", a.repair_ids == "per-rung"),
+                ("--repair-group-per-symbol", a.repair_group_per_symbol)) if refused]
+            if unsupported:
+                sys.exit(f"--gop-frames: several blocks per group doesn't take {', '.join(unsupported)}; "
+                         "it needs group, object or datagram source and datagram repair with global ids")
         say(f"MEDIA {a.media}: {len(schedule.media.blocks)} blocks of {a.objects}, "
             f"{schedule.blocks_per_group} per group, codec {schedule.media.codec}, "
             f"largest frame {schedule.media.largest} B; catalog {len(catalog)} B, "
@@ -1877,7 +1881,9 @@ def main():
                         "this is, a dead session ends the publisher (SESSION-DEAD, exit status 4)")
     q.add_argument("--gop-frames", type=int, default=0, metavar="N",
                    help="with --media: frames per GOP, a multiple of --objects; each GOP is one MoQ "
-                        "group of N / --objects blocks (default: --objects, a block per group)")
+                        "group of N / --objects blocks, block q at objects q * 256 onwards on every "
+                        "track (default: --objects, a block per group). Several blocks per group "
+                        "take group, object or datagram source and datagram repair with global ids")
     q.add_argument("--ts", default="", metavar="SRC",
                    help="MPEG-TS source through GPAC: a .ts file (paced by PCR), avgen (GPAC's "
                         "synthetic live A/V, encoded and muxed in-process), or a GPAC URL such as "
