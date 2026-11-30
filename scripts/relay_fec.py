@@ -68,6 +68,7 @@ from aiomoqt.utils.url import parse_relay_url  # noqa: E402
 import fecmoq.moq as fmoq  # noqa: E402
 import fecmoq.symbols as fsym  # noqa: E402
 from fecmoq.arrivals import Arrivals, Size  # noqa: E402
+from fecmoq.pub_stats import DropCounts  # noqa: E402
 from fecmoq.codec import Coder  # noqa: E402
 from fecmoq.moq import SOURCE_TRACK, make_block, repair_track_name, rung_slices  # noqa: E402
 from aiomoqt.delivery import StreamMapping  # noqa: E402
@@ -240,6 +241,17 @@ def stamp_deliveries(alias_name, sends):
             rec[1] = rec[2] = t
         return sent
     SubgroupDelivery.send_nowait = send_nowait
+
+
+async def print_drop_counts(served, schedule, every_s, t_gate):
+    """pub --stats-interval: every `every_s` seconds from the gate on, a PUB-STATS line with each
+    served track's shed and expired counts and the source-sent wait timeouts (fecmoq.pub_stats).
+    Printed as it goes: the summary at exit is lost when the publisher is killed."""
+    counts = DropCounts()
+    while True:
+        await asyncio.sleep(every_s)
+        counts.update(served)
+        say(counts.line(time.monotonic() - t_gate, schedule.sent_timeouts))
 
 
 async def trim_sends(sends, keep_s, trimmed, every_s=10.0):
@@ -768,6 +780,8 @@ async def run_pub(a):
         await unless_dead(wait_for_file(a.gate_file), dead, "before the gate opened")
         gate.set()
         t0 = time.monotonic()
+        drop_counts = (asyncio.ensure_future(print_drop_counts(served, schedule, a.stats_interval, t0))
+                       if a.stats_interval > 0 else None)
         # picoquic's cumulative wire counters for the ONE connection this publisher has,
         # to the relay: bytes placed on the wire, retransmissions and framing included.
         # (path_quality()'s byte fields are per-call deltas, not totals.)
@@ -899,6 +913,8 @@ async def run_pub(a):
             say(f"  pub samples: {len(samples)} -> pub.samples.json")
         if trimmer is not None:
             trimmer.cancel()
+        if drop_counts is not None:
+            drop_counts.cancel()
         if sends is None:
             sends = {}
         if a.repair_group_per_symbol:
@@ -1927,6 +1943,11 @@ def main():
     q.add_argument("--pub-sample", type=float, default=0.0, metavar="S",
                    help="sample the connection (cwnd, in flight, RTT, losses) and the send lanes "
                         "every S s into pub.samples.json (diagnostic)")
+    q.add_argument("--stats-interval", type=float, default=0.0, metavar="S",
+                   help="every S s from the gate on, print a PUB-STATS line: each served track's shed "
+                        "and expired object counts (cumulative, over all its subscribers) and the "
+                        "source-sent wait timeouts, so drops at the publisher show in the log while it "
+                        "runs, not only in the summary of a clean exit; 0 (default) = off")
     q.add_argument("--pub-sample-lanes-only", action="store_true",
                    help="--pub-sample without reading picoquic (whose reads wake its worker thread)")
     q.add_argument("--pub-sample-backlog", type=int, default=0, metavar="BYTES",

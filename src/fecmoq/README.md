@@ -11,5 +11,6 @@ The repair layer, in Python. How the pieces fit together on the wire is in [`DES
 | `media.py` | Real media (LOC video frames from an mp4) as source objects, the plain track, and the three-track MSF catalog with the FEC parameters |
 | `ts.py` | MPEG-TS: packets to objects and groups, PSI (PAT/PMT and SCTE-35 PIDs), PCR timing, the subscriber's reassembler and TS output |
 | `ts_moq.py` | MPEG-TS on the MoQ side: the TS block schedule (a file paced by PCR, or a live source) and the source track |
+| `pub_stats.py` | What the publisher dropped while it runs: shed and expired objects per track, for `relay_fec.py pub --stats-interval` |
 | `arrivals.py` | The subscriber's per-object arrival records, stored as columns |
 | `synth.py` | Synthetic source objects with a realistic size distribution, for runs without media |

@@ -40,6 +40,13 @@ def test_lane_queue_and_idle():
     assert "self.items" in inspect.getsource(SendLane.__init__)
 
 
+def test_lane_drop_counts():
+    """pub_stats.DropCounts reads SendLane.shed and SendLane.expired."""
+    from aiomoqt.delivery import SendLane
+    init = inspect.getsource(SendLane.__init__)
+    assert "self.shed = 0" in init and "self.expired = 0" in init
+
+
 def test_swap_delivery_matches_add_delivery():
     """_swap_delivery hands FanoutDelivery.add a bool gate and a float/None deadline, as
     aiomoqt's own _add_delivery does; joining lanes start above the last group."""
