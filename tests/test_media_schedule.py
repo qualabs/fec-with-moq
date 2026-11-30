@@ -63,7 +63,7 @@ def fake_media(monkeypatch):
 def media_args(**overrides):
     args = dict(media="fake.mp4", gop_frames=GOP, seed=7, objects=N, gap=GAP, rungs=RUNGS, plain_track="video",
                 source_mapping="object", repair_mapping="datagram", mirror_mapping="none", repair_ids="global",
-                repair_group_per_symbol=False)
+                repair_group_per_symbol=False, latency_sei=False)
     args.update(overrides)
     return argparse.Namespace(**args)
 
@@ -88,3 +88,27 @@ def test_repair_waits_for_its_source_when_the_rung_is_subscribed_first(relay_fec
     sizes, slices, _ = schedule.repair(0)
     assert before_any_source == []
     assert after_block_0 == [schedule.address(0, j)[:2] for j in slices[0]]
+
+
+@pytest.mark.parametrize("options, refusal", [
+    (dict(media="", ts=""), "--latency-sei stamps the frames of --media"),
+    (dict(media="", ts="clip.ts"), "--latency-sei stamps the frames of --media"),
+    (dict(spread_source=0.5), "--spread-source 0.5 would send frames before their t0"),
+])
+def test_latency_sei_refuses_what_it_cannot_stamp(relay_fec, options, refusal):
+    args = argparse.Namespace(**{**dict(latency_sei=True, media="clip.mp4", ts="", spread_source=1.0), **options})
+    with pytest.raises(SystemExit) as refused:
+        relay_fec.check_latency_sei_options(args)
+    assert refusal in str(refused.value)
+
+
+@pytest.mark.parametrize("options", [dict(latency_sei=True, spread_source=1.0), dict(latency_sei=True, spread_source=1.5),
+                                     dict(latency_sei=False, media="", spread_source=0.0)])
+def test_latency_sei_takes_media_spread_at_least_one_or_nothing(relay_fec, options):
+    relay_fec.check_latency_sei_options(argparse.Namespace(**{**dict(media="clip.mp4", ts=""), **options}))
+
+
+def test_a_clip_the_sei_cannot_stamp_exits_with_its_reason(relay_fec):
+    with pytest.raises(SystemExit) as refused:
+        relay_fec.media_schedule(media_args(latency_sei=True), total=4)
+    assert str(refused.value).startswith("--media fake.mp4: ") and "not 4-byte length-prefixed" in str(refused.value)

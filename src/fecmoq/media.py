@@ -50,6 +50,67 @@ def unpack_loc_object(obj: bytes) -> tuple[bytes, bytes]:
     return obj[2:2 + n], obj[2 + n:]
 
 
+# A latency SEI, for measuring end-to-end latency: H.264 user data unregistered whose payload is this
+# uuid then t0 in ns, the frame's sequence number and its type's ASCII code as 16, 8 and 2 lowercase
+# hex digits. Receivers that measure latency parse exactly this layout, so it must not change.
+LATENCY_SEI_UUID = b"benchmark-sei-ts"
+H264_NAL_SEI = 6
+H264_SLICE_NAL_TYPES = range(1, 6)
+SEI_USER_DATA_UNREGISTERED = 5
+RBSP_TRAILING_BITS = b"\x80"
+NAL_LENGTH = struct.Struct("!I")
+
+
+def latency_sei_nal(t0_ns: int, frame_seq: int, frame_type: str) -> bytes:
+    payload = LATENCY_SEI_UUID + f"{t0_ns:016x}{frame_seq % 2 ** 32:08x}{ord(frame_type):02x}".encode("ascii")
+    return bytes([H264_NAL_SEI, SEI_USER_DATA_UNREGISTERED, len(payload)]) + payload + RBSP_TRAILING_BITS
+
+
+def nal_units(frame: bytes) -> list[bytes]:
+    """The NAL units of an H.264 frame in 4-byte length-prefixed form, as an mp4 stores it; raises
+    ValueError when the lengths don't walk the frame exactly."""
+    units, i = [], 0
+    while i < len(frame):
+        if i + NAL_LENGTH.size > len(frame):
+            raise ValueError(f"frame of {len(frame)} B: truncated NAL length at byte {i}")
+        (n,) = NAL_LENGTH.unpack_from(frame, i)
+        if n == 0 or i + NAL_LENGTH.size + n > len(frame):
+            raise ValueError(f"frame of {len(frame)} B: NAL length {n} at byte {i} doesn't fit; "
+                             f"not 4-byte length-prefixed H.264")
+        units.append(frame[i + NAL_LENGTH.size:i + NAL_LENGTH.size + n])
+        i += NAL_LENGTH.size + n
+    return units
+
+
+def with_latency_sei(frame: bytes, sei: bytes) -> bytes:
+    """`frame` with the SEI NAL unit inserted right before its first slice, where an encoder writing
+    the same SEI puts it (an access unit delimiter, if any, stays first)."""
+    offset = 0
+    for unit in nal_units(frame):
+        if unit[0] & 0x1F in H264_SLICE_NAL_TYPES:
+            return frame[:offset] + NAL_LENGTH.pack(len(sei)) + sei + frame[offset:]
+        offset += NAL_LENGTH.size + len(unit)
+    raise ValueError(f"frame of {len(frame)} B has no slice NAL unit")
+
+
+def check_latency_sei(media) -> None:
+    """Refuses a clip the latency SEI can't be written into: not H.264, NAL units not 4-byte length
+    prefixed, a frame with no slice, or a frame over MAX_OBJECT once stamped and wrapped in LOC
+    (which would otherwise stop the publisher mid-run)."""
+    if not media.codec.lower().startswith(("avc1", "avc3")):
+        raise ValueError(f"the latency SEI is H.264; this clip is {media.codec}")
+    sei = latency_sei_nal(0, 0, "I")
+    frames = [payload for block in media.blocks for payload, _key in block]
+    for payload in frames:
+        with_latency_sei(payload, sei)
+    props = encode_properties_d18({LOC_PROP_TIMESTAMP: int(time.time() * 1e6)})
+    largest = max(len(p) for p in frames)
+    stamped = 2 + len(props) + largest + NAL_LENGTH.size + len(sei)
+    if stamped > MAX_OBJECT:
+        raise ValueError(f"largest frame {largest} B is {stamped} B once stamped and wrapped in LOC, "
+                         f"over the {MAX_OBJECT} B object limit")
+
+
 class Mp4Gops:
     """The video track of an mp4 cut into blocks of `n` frames, `gop` frames to a GOP (default n:
     a block is a GOP). `gop` must be a multiple of n and every GOP must start on a keyframe (encode
@@ -100,12 +161,19 @@ class MediaBlockSchedule(BlockSchedule):
     the stamps don't carry the wait for subscribers. A block built before that (relay_fec.py sizes
     the FETCH window from block 0 at startup) has provisional stamps and is dropped at the start;
     nothing sends it. Blocks are memoised: the source track and the encoder must see the same
-    bytes."""
+    bytes.
 
-    def __init__(self, *, media: str, gop_frames: int | None = None, **kw):
+    latency_sei: every frame carries the latency SEI (latency_sei_nal), t0 its LOC
+    timestamp in ns and frame_seq b * n + i, counting on across loops of the clip. The stamp is
+    when the frame is scheduled to leave, so a spread below 1 would send frames before their t0."""
+
+    def __init__(self, *, media: str, gop_frames: int | None = None, latency_sei: bool = False, **kw):
         super().__init__(**kw)
         self.media = Mp4Gops(media, self.n_objects, gop_frames)
         self.blocks_per_group = self.media.blocks_per_gop
+        self.latency_sei = latency_sei
+        if latency_sei:
+            check_latency_sei(self.media)
         self._t0_us = None
         self._started = False
         self._memo: dict[int, list[bytes]] = {}
@@ -129,10 +197,17 @@ class MediaBlockSchedule(BlockSchedule):
         gap_us, frame_us = self.gap_s * 1e6, self.gap_s * 1e6 / self.n_objects
         out = [(self._t0_us + int(b * gap_us + i * frame_us), payload)
                for i, (payload, _key) in enumerate(self.media.block(b))]
+        if self.latency_sei:
+            out = [(ts, self._stamped(payload, ts, b * self.n_objects + i, key))
+                   for i, ((ts, payload), (_, key)) in enumerate(zip(out, self.media.block(b)))]
         self._frames[b] = out
         for old in [k for k in self._frames if k < b - self.KEEP - 2]:
             del self._frames[old]
         return out
+
+    @staticmethod
+    def _stamped(frame: bytes, ts_us: int, frame_seq: int, keyframe: bool) -> bytes:
+        return with_latency_sei(frame, latency_sei_nal(ts_us * 1000, frame_seq, "I" if keyframe else "P"))
 
     def block(self, b: int) -> list[bytes]:
         if b in self._memo:

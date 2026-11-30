@@ -375,9 +375,12 @@ def media_schedule(a, total):
     source from the start: a rung subscribed before src would otherwise send at the block's slot,
     ahead of the source it protects."""
     from fecmoq.media import MediaBlockSchedule, catalog_json
-    schedule = MediaBlockSchedule(media=a.media, gop_frames=a.gop_frames or None, seed=a.seed,
-                                  n_blocks=total, n_objects=a.objects, gap_s=a.gap,
-                                  rung_fracs=a.rungs)
+    try:
+        schedule = MediaBlockSchedule(media=a.media, gop_frames=a.gop_frames or None, seed=a.seed,
+                                      n_blocks=total, n_objects=a.objects, gap_s=a.gap,
+                                      rung_fracs=a.rungs, latency_sei=a.latency_sei)
+    except ValueError as refused:
+        sys.exit(f"--media {a.media}: {refused}")
     schedule.has_source = True
     catalog = catalog_json(schedule.media, n_objects=a.objects, gap_s=a.gap, rungs=a.rungs,
                            symbol_size=fsym.SYMBOL_SIZE, source=SOURCE_TRACK,
@@ -395,8 +398,20 @@ def media_schedule(a, total):
     say(f"MEDIA {a.media}: {len(schedule.media.blocks)} blocks of {a.objects}, "
         f"{schedule.blocks_per_group} per group, codec {schedule.media.codec}, "
         f"largest frame {schedule.media.largest} B; catalog {len(catalog)} B, "
-        f"plain track {a.plain_track or 'none'}")
+        f"plain track {a.plain_track or 'none'}{'; latency SEI in every frame' if a.latency_sei else ''}")
     return schedule, catalog
+
+
+def check_latency_sei_options(a):
+    """pub --latency-sei stamps the frames of --media with the instant each is scheduled to leave:
+    exits when there are no such frames, or when a spread below 1 would send them before it."""
+    if not a.latency_sei:
+        return
+    if a.ts or not a.media:
+        sys.exit("--latency-sei stamps the frames of --media; it doesn't take --ts or synthetic blocks")
+    if a.spread_source < 1:
+        sys.exit(f"--latency-sei: --spread-source {a.spread_source:g} would send frames before their t0; "
+                 "it needs 1 or more")
 
 
 async def run_pub(a):
@@ -411,6 +426,7 @@ async def run_pub(a):
     and the others never produced (step 0, 2026-10-01: src/rep1/rep2 delivered
     nothing, rep3 everything). Here only one handler is ever registered."""
     fmoq.NAMESPACE = a.ns                     # see module docstring: per-run namespace
+    check_latency_sei_options(a)
     gate = asyncio.Event()
     # Warm-up blocks are simply the first --warmup groups: same generator, same
     # pacing, sent before the measured window. The measured set -- groups
@@ -1946,6 +1962,12 @@ def main():
     q.add_argument("--media", default="", metavar="MP4",
                    help="Shaka phase 2: real LOC video frames from this mp4 as the source objects, one GOP "
                         "(--objects frames, keyframe first) per block, and an MSF catalog track")
+    q.add_argument("--latency-sei", action="store_true",
+                   help="with --media (H.264): put a latency SEI (user data unregistered, uuid "
+                        "benchmark-sei-ts) in every frame, right before its first slice: t0 = the "
+                        "frame's LOC timestamp in ns, frame_seq = block * --objects + index, counting "
+                        "on across loops of the clip, and the frame type. Needs --spread-source 1 or "
+                        "more, so no frame leaves before its t0")
     q.add_argument("--catalog-interval", type=float, default=2.0, metavar="S",
                    help="send the catalog (--media, --ts) again as a new group every S seconds, so a "
                         "player joining at any time gets it")
