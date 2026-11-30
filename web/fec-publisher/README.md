@@ -99,7 +99,8 @@ How it sends:
   description;
 - still open from the expert review of 2026-11-26 (findings by number):
   - 6: `--drop-src` is i.i.d. loss on the source before the wire. It is a functional test, not a
-    measure of what FEC gains; a number needs netem or a burst model, stated with the result;
+    measure of what FEC gains; the numbers under netem, random and burst loss, are under "Under real
+    loss (netem)" below;
   - 13: no ADR yet scopes this TS publisher against the umbrella ADR 0001;
   - 14: the publisher runs npm `@openmoq/webtransport` 0.7.0 and the player the fork at `60d877a`.
     Both are draft 18, and the run evidence records both.
@@ -250,4 +251,26 @@ only 104 and 335 at 1080p, so there a 1080p run checks the FEC stage, not playba
 `catalogBootstrap`. To watch it, open
 `examples/fec-with-moq/demo.html?url=…&ns=…&ver=draft-18&fec=1&rungs=3&overlay=1&certHash=$HASH`.
 
-Stop with Ctrl-C (or `--secs`), then `docker rm -f $MOQX; rm -rf $RUN`.
+**Under real loss (netem).** Start moqx with `--cap-add NET_ADMIN` and run `tc` in its network
+namespace from a sidecar, so nothing changes on the host. A qdisc on the relay's `eth0` root drops what
+the relay sends: to each subscriber independently, and the ACKs and control back to the publisher.
+An ifb device on `eth0`'s ingress adds loss on what reaches the relay, the publisher's datagrams
+included:
+
+```sh
+docker run -d --rm --name $MOQX-tc --network container:$MOQX --cap-add NET_ADMIN alpine:3 sleep infinity
+docker exec $MOQX-tc apk add -q iproute2
+docker exec $MOQX-tc tc qdisc add dev eth0 root netem loss random 3%   # or: loss gemodel 0.77% 25% (bursts)
+docker exec $MOQX-tc tc -s qdisc show dev eth0                         # sent / dropped
+docker exec $MOQX-tc tc qdisc del dev eth0 root
+```
+
+moqx sends with UDP GSO by default, and netem drops a GSO batch as one packet. Mount a config with
+`enable_gso: false` at `/etc/moqx/config.yaml` for per-packet loss at high bitrates.
+
+In the runs of 2026-11-30 (360p, default pacing, egress loss), the blocks lost without repair were
+13 %, 39 % and 57 % at 1, 3 and 5 % random loss, and 20 % under bursts averaging 3 %. With three 15 %
+rungs they were 0 to 0.5 % at random loss and 1 to 2 % under bursts. At 1080p the losses came mostly
+from the publisher and the host, with or without netem.
+
+Stop with Ctrl-C (or `--secs`), then `docker rm -f $MOQX-tc $MOQX; rm -rf $RUN` (no `-tc` container without netem).
