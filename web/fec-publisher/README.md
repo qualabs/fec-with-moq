@@ -39,15 +39,14 @@ How it sends:
   loses datagrams at a realistic bitrate: the datagrams queue in the publisher's QUIC stack and expire
   there or are dropped unsent, with no error to the publisher. On a 1080p60 AV1 clip at 4.5 Mbps, at 0 %
   loss through a local moqx, about 40 % of the datagrams didn't arrive without pacing. With 0.5 / 0.4
-  all of them arrived in two runs out of four; the other two each lost a burst in one episode on a
-  loaded machine (23 and 691 datagrams, up to 7 %). Pacing is not a guarantee. The STATS and DONE log
+  all of them arrived in two runs out of four; the other two each lost a burst in one episode (23 and
+  691 datagrams, up to 7 %). Pacing is not a guarantee. The STATS and DONE log
   lines carry the session's QUIC counters (`quic datagrams expired N lost N`), which show such losses on
-  the publisher's side. Two more paced 1080p runs, with the player and a Node subscriber (1-minute
-  load 2.3 at the start, 4.7 and 11.1 at the end), expired 38 and 198 datagrams, and the
+  the publisher's side. Two more paced 1080p runs, with the player and a Node subscriber, expired 38 and 198 datagrams, and the
   second lost 9 more. Both publishers also drifted, about 2 s and 3 s behind the slot clock after 37 s,
   because each block's paced repair held up the next block's source. With the repair on per-rung
-  tasks, a 1080p run at a load of 2.2 to 9.7 started every block within 126 ms of its slot (3 LATE)
-  and expired 47 datagrams. In another run the load rose from 2.5 to 19.9; the publisher
+  tasks, a 1080p run started every block within 126 ms of its slot (3 LATE)
+  and expired 47 datagrams. In a run where the machine ran short of CPU, the publisher
   didn't get the CPU for a block's source and encoding within the period, fell up to 20 s behind
   (LATE on every block from 15 s on) and expired 3515. The lag is bounded only while the machine has
   the CPU for it.
@@ -243,9 +242,9 @@ the page's record: state, frames decoded, gaps between drawn frames, and the FEC
 checks that `failed`; it exits 1 if one fails. At least `--min-frames` frames (1) must be decoded. With
 the FEC stage on, at most `--max-abandoned` blocks (0) may be abandoned or missing, at any loss; with
 `--drop-src P` (the loss the publisher was started with) the FEC stage must also have lost source and
-recovered blocks. The frames floor is the caller's: 30 s of a 60 fps clip is 1800 frames. On the
-shared, loaded 4-CPU machine, headless Chrome decoded 1738 to 1776 of them at 360p but
-only 104 and 335 at 1080p, so there a 1080p run checks the FEC stage, not playback. `--demo` opens `demo.html` instead, which uses Playa's default
+recovered blocks. The frames floor is the caller's: 30 s of a 60 fps clip is 1800 frames. Headless
+Chrome can fall behind at 1080p (1449 to 1882 of about 1900 frames decoded in the runs under
+"Under real loss (netem)"), so set the floor for the machine. `--demo` opens `demo.html` instead, which uses Playa's default
 `catalogBootstrap`. To watch it, open
 `examples/fec-with-moq/demo.html?url=…&ns=…&ver=draft-18&fec=1&rungs=3&overlay=1&certHash=$HASH`.
 
@@ -294,11 +293,12 @@ per block, GSO off) is 3 runs per cell on a quiet 8-CPU machine:
   none of them this way, and GSO made no measurable difference. With so few lost blocks, the gap may be
   chance.
 - 1080p with 3 rungs lost 0 of 477 blocks at both subscribers; at most 20 datagrams were missing from a
-  block, against about 45 repair datagrams. Without repair the player stalls and abandons each block at
-  its deadline, so it sees only 64 to 66 of the 159 blocks: its 23.1 % is per block seen, not
-  comparable with the Node subscriber's 95.2 %. Earlier 1080p runs that lost blocks with repair ran on
-  a loaded machine; those losses came with the load (publisher stalls, and the Node subscriber during
-  machine stalls), not with netem.
+  block, against about 45 repair datagrams.
+- Without repair at 1080p the two subscribers count differently. The Node subscriber collects every
+  block for the whole run and counts the ones it cannot rebuild: 95.2 % of 159. The player has a
+  deadline: a block that is not whole when it is due is abandoned, its frames cannot be decoded and
+  the video stalls (9 stalls per run, 32 to 48 frames shown in 32 s). Stalled, it reaches only 64 to 66
+  of the 159 blocks, so its 23.1 % is 15 abandoned blocks out of the about 65 it reached, not out of 159.
 - Run on a quiet machine and measure the load at the start of each run: the 1080p runs each started
   at a 1-minute load under 2.0, and the 360p runs at a load of at most 3.5 on 4 CPUs and 1.2 to 3.4
   on 8 CPUs.
