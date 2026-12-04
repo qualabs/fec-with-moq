@@ -267,22 +267,32 @@ moqx sends with UDP GSO by default, and netem drops a GSO batch as one packet. M
 `enable_gso: false` at `/etc/moqx/config.yaml` for per-packet loss at high bitrates.
 
 Measured with loss on the relay's egress and default pacing (versions as listed under Known limits),
-share of blocks lost, Node subscriber / Playa FEC player. The 360p rows (AV1, about 19 datagrams per
-block) are 2–3 runs per cell unless noted. The 1080p row (AV1 at 4.5 Mbps, `--gop-frames 120`, about
-100 source and 45 repair datagrams per block, GSO off) is 3 runs per cell on a quiet 8-CPU machine:
+share of blocks lost, Node subscriber / Playa FEC player. The 360p rows (AV1, about 19 source
+datagrams per block) pool runs on two quiet machines, with 8 and 4 CPUs: 6 runs at random 1 %, 12 at
+random 5 % and 9 under bursts; their player counts leave out the block its subscription joins partway
+through. The 1080p row (AV1 at 4.5 Mbps, `--gop-frames 120`, about 100 source and 45 repair datagrams
+per block, GSO off) is 3 runs per cell on a quiet 8-CPU machine:
 
-| Loss | No repair | 3 rungs of 15 % (≈47 % overhead) | 1 rung of 15 % (player, 1 run) |
-|---|---|---|---|
-| random 1 % | 12.6 % / 17.4 % | 0.2 % / 0.5 % | 0.7 % |
-| random 3 % | 39.4 % / 38.4 % | 0 % / 0 % | 0.7 % |
-| random 5 % | 56.6 % / 58.9 % | 0.2 % / 0.5 % | 3.4 % |
-| bursts, ~3 % average | 20.3 % / 21.4 % | 1.3 % / 1.7 % | 6.1 % |
-| random 3 % each way (1 run) | 71 % / 71 % | 3.2 % / 4.1 % | – |
-| 1080p, random 3 % | 95.2 % / 23.1 % | 0 % / 0 % | – |
+| Loss | No repair | 3 rungs of 15 % (≈47 % overhead) |
+|---|---|---|
+| random 1 % | – | 0 % / 0 % |
+| random 5 % | – | 0.05 % / 0 % |
+| bursts, ~3 % average | – | 0.5 % / 0.6 % |
+| 1080p, random 3 % | 95.2 % / 23.1 % | 0 % / 0 % |
 
-- Without repair, block loss follows 1 − (1 − p)^n, with n the source datagrams per block: 19 at 360p,
-  about 100 at 1080p. Under bursts, the blocks still lost had lost more datagrams in a row than their 9
-  repair symbols.
+- Without repair, block loss follows 1 − (1 − p)^n, with n the source datagrams per block: 19 at 360p
+  (17 % at 1 % loss, 62 % at 5 %), about 100 at 1080p. The 360p runs were all made with repair.
+- Under random loss, the 18 runs at 360p lost one block, at the Node subscriber only, which had received
+  fewer symbols than its source count. netem drops independently per subscriber. 3 of the random 5 % runs
+  used moqx's cubic congestion control instead of bbr2, with no difference.
+- Under bursts, each block still lost was missing more datagrams than its 6 to 9 repair symbols. netem
+  keeps one burst state for all the relay's egress, so a burst hits both subscribers at once, and the
+  three rungs send their repair in the same ~80 ms window after the source: one burst there removes a
+  block's whole repair. The two machines differ. On the 8-CPU machine (3 runs, GSO on) 1.1 % / 1.1 % of
+  blocks were lost, 4 of its 6 lost blocks this way (the Node subscriber got none of their 9 repair
+  symbols, the player at most 1). On the 4-CPU machine (6 runs, 3 with GSO off) 0.2 % / 0.3 % were lost,
+  none of them this way, and GSO made no measurable difference. With so few lost blocks, the gap may be
+  chance.
 - 1080p with 3 rungs lost 0 of 477 blocks at both subscribers; at most 20 datagrams were missing from a
   block, against about 45 repair datagrams. Without repair the player stalls and abandons each block at
   its deadline, so it sees only 64 to 66 of the 159 blocks: its 23.1 % is per block seen, not
@@ -290,7 +300,7 @@ block) are 2–3 runs per cell unless noted. The 1080p row (AV1 at 4.5 Mbps, `--
   a loaded machine; those losses came with the load (publisher stalls, and the Node subscriber during
   machine stalls), not with netem.
 - Run on a quiet machine and measure the load at the start of each run: the 1080p runs each started
-  at a 1-minute load under 2.0. The 360p runs' machine was shared and loaded, so their decoded frames
-  and stalls measure the machine; the block counts carry the comparison.
+  at a 1-minute load under 2.0, and the 360p runs at a load of at most 3.5 on 4 CPUs and 1.2 to 3.4
+  on 8 CPUs.
 
 Stop with Ctrl-C (or `--secs`), then `docker rm -f $MOQX-tc $MOQX; rm -rf $RUN` (no `-tc` container without netem).
