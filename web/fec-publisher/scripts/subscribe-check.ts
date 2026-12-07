@@ -4,10 +4,11 @@
 // taken rung's slice, from the catalog and the clip). Only blocks from the first one where src and
 // every taken rung have delivered a datagram, after the last rung's SUBSCRIBE_OK and before the last
 // one seen are counted (countedBlocks); a block in that range with no datagram at all is lost.
-// Prints one JSON summary; exits 1 if src or a taken rung delivered no datagram, no block was
-// counted, the last counted block falls short of what --secs at the catalog's block period should
-// reach (leastLastBlock), a frame differs, or a check asked for with --expect-all /
-// --expect-recovered fails.
+// Prints one JSON summary, with the payload bytes received per track over the whole run (bytes) and
+// the repair bytes over the src bytes (repairOverhead); exits 1 if src or a taken rung delivered no
+// datagram, no block was counted, the last counted block falls short of what --secs at the catalog's
+// block period should reach (leastLastBlock), a frame differs, or a check asked for with
+// --expect-all / --expect-recovered fails.
 //
 //   node scripts/subscribe-check.ts --url URL --hash HEX --ns NS --media CLIP.mp4 [--take 3] [--secs 15]
 //     [--expect-all] [--expect-recovered MIN] [--blocks-out FILE]
@@ -45,6 +46,7 @@ const ns = [te.encode(a.ns)];
 // Datagrams can arrive before subscribeTrack() resolves with the alias: keep them by alias.
 const aliasTrack = new Map<bigint, string>();
 const counts: Record<string, number> = {};
+const bytes: Record<string, number> = {};
 const received: [alias: bigint, group: number, object: number, payload: Uint8Array, at: number][] = [];
 const seen = new Set<bigint>();
 
@@ -63,6 +65,7 @@ const gotCatalog = new Promise<void>((resolve) => {
     onObject: (o) => {
       if (o.kind !== "data") return;
       counts.catalog = (counts.catalog ?? 0) + 1;
+      bytes.catalog = (bytes.catalog ?? 0) + o.payload.length;
       if (!catalog) { catalog = JSON.parse(td.decode(o.payload)); say(`catalog group ${o.groupId}: ${o.payload.length} B`); resolve(); }
     },
   });
@@ -92,6 +95,7 @@ const got = new Map<number, Record<string, number>>();
 for (const [alias, group, object, payload, at] of received) {
   const track = aliasTrack.get(alias) ?? `alias${alias}`;
   counts[track] = (counts[track] ?? 0) + 1;
+  bytes[track] = (bytes[track] ?? 0) + payload.length;
   collector.add(track, group, object, payload);
   const b = blockOf(group, object);
   arrivals.push({ track, block: b, at });
@@ -154,9 +158,11 @@ if (a["expect-recovered"] !== undefined) {
   if (tally.recovered < Number(a["expect-recovered"])) failures.push(`recovered ${tally.recovered} < ${a["expect-recovered"]}`);
   if (tally.lost + tally.missing) failures.push(`${tally.lost + tally.missing} block(s) lost`);
 }
+const repairBytes = fec.rungs.reduce((s, r) => s + (bytes[r] ?? 0), 0);
 const out = {
-  tracks: counts, blocksChecked: ids.length, firstBlock: ids[0] ?? null, lastBlock: ids.at(-1) ?? null,
-  leastLastBlock: least ?? null,
+  tracks: counts, bytes: { ...bytes, total: Object.values(bytes).reduce((s, n) => s + n, 0) },
+  repairOverhead: bytes[SOURCE_TRACK] ? +(repairBytes / bytes[SOURCE_TRACK]).toFixed(4) : null,
+  blocksChecked: ids.length, firstBlock: ids[0] ?? null, lastBlock: ids.at(-1) ?? null, leastLastBlock: least ?? null,
   ...tally, malformed: collector.malformed, datagrams: sent, shortDetail, lostDetail: lostDetail.slice(0, 20),
   ok: failures.length === 0, failures,
 };

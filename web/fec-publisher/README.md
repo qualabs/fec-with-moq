@@ -199,7 +199,8 @@ catalog, `src` and the first `--take` rungs, then prints one JSON object:
 - the objects per track;
 - per block, the datagrams that arrived against those sent (k source and each taken rung's slice,
   from the catalog and the clip), in `datagrams` and `shortDetail`;
-- how many blocks arrived intact, were recovered, were lost, or had no datagram at all (`missing`).
+- how many blocks arrived intact, were recovered, were lost, or had no datagram at all (`missing`);
+- the payload bytes received per track and in total over the run (`bytes`), and the repair bytes over the `src` bytes (`repairOverhead`).
 
 Counted are the blocks from the first one where `src` and every taken rung have each delivered a
 datagram, after every block that had a datagram before the last rung's SUBSCRIBE_OK, and before the
