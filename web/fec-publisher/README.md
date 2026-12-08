@@ -173,6 +173,8 @@ How it sends:
 | `src/connect.ts` | the draft-18 `MoqtConnection` over the FAILS WebTransport client, pinned to the relay's certificate hash; the session's datagram ceiling and QUIC datagram counters |
 | `src/cli.ts`, `src/options.ts` | the publisher's command line and its options and defaults |
 | `scripts/subscribe-check.ts` | a Node subscriber through the relay: counts objects per track, compares each block's datagrams with what was sent, rebuilds each block and compares its frames with the clip |
+| `src/trace.ts` | subscribe-check's per-datagram trace (`--trace-out`): format and parser |
+| `scripts/interleave-sim.ts` | replays a trace's loss under other send schedules (interleaving, more repair) |
 | `scripts/player-check.mjs` | the Playa FEC test page (moq-playa `fec-with-moq-v2`), headless in the system Chrome |
 
 ## Tests
@@ -243,7 +245,28 @@ the catalog within the check's 10 s.
 
 ```sh
 node scripts/subscribe-check.ts --url https://127.0.0.1:4473/moq-relay --hash $HASH --ns NS --media $RUN/clip.mp4 \
-  --take 3 --secs 10 [--expect-all | --expect-recovered 1] [--catalog-fetch]
+  --take 3 --secs 10 [--expect-all | --expect-recovered 1] [--catalog-fetch] [--blocks-out FILE] [--trace-out FILE]
+```
+
+`--blocks-out` writes each counted block's datagrams per track (received/sent) and outcome. `--trace-out`
+writes every datagram received (track, group, object, block, index in the block's track, bytes, arrival
+ms on `performance.now()`, with a wall-clock anchor in the JSON header line) and, per counted block,
+the datagrams each track sent and the outcome (`src/trace.ts`). Both are written after the run.
+
+**Replay the loss under other schedules.** `scripts/interleave-sim.ts` takes one or more traces and the
+publisher's pacing (`--pace-source`, `--pace-repair`, defaults 0.5 / 0.4). It puts each datagram at its
+send time on the paced schedule, fitted to the arrivals (an offset, linear in time, and the encoding
+time; the residual is printed), and marks those times lost or not. A candidate schedule moves the
+datagrams; each one takes the fate of the datagram sent nearest its new time today (of the one whose
+place it takes, for a reordering). A block decodes when its missing source is at most its repair
+received, which on today's schedule must reproduce subscribe-check's outcomes (printed; exit 1 if
+not). Schedules: full interleave over N = 2, 3, 4, 6 blocks (averaged over the group alignments;
+(N − 1) × the block period for every block), repair only over the next N = 2, 4, 6 slots (source on
+time; the wait of the blocks short of source), and 3 × 20 % and 3 × 25 % repair without interleaving.
+The blocks within `--margin` (5) of either end of the counted ones are left out of every schedule.
+
+```sh
+node scripts/interleave-sim.ts trace-1.csv trace-2.csv [--pace-source 0.5 --pace-repair 0.4] [--json]
 ```
 
 **Check with the Playa FEC player.** Build the examples of moq-playa `fec-with-moq-v2`. Its
