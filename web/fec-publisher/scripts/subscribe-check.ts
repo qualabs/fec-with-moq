@@ -28,11 +28,12 @@
 // baseline without --fetch, stays subscribed D s more after --secs and takes that stretch as the interval.
 //
 //   node scripts/subscribe-check.ts --url URL --hash HEX --ns NS --media CLIP.mp4 [--take 3] [--secs 15]
-//     [--expect-all] [--expect-recovered MIN] [--blocks-out FILE] [--catalog-fetch]
+//     [--expect-all] [--expect-recovered MIN] [--blocks-out FILE] [--trace-out FILE] [--catalog-fetch]
 //     [--fetch TRACK:G0-G1[:desc] ... [--fetch-secs 30] | --interval-secs D]
 //
 // --blocks-out writes every counted block's datagrams per track (received/sent) and its outcome, to
-// set beside another subscriber's view of the same blocks.
+// set beside another subscriber's view of the same blocks. --trace-out writes every datagram received
+// with its arrival time, and every counted block's datagrams sent and outcome (src/trace.ts).
 //
 // blockDelayMs is each decoded block's delay, from its slot (its first frame's LOC timestamp) to the
 // arrival of the datagram that made it decodable (its k-th): the same clock on both ends, so run it on
@@ -42,20 +43,21 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { decodePropertyBlock, RequestError18, type ControlMessage } from "@openmoq/transport";
 import { layoutBlock } from "fec-decoder/src/layout.ts";
-import { address, rungSlices } from "fec-decoder/src/schedule.ts";
+import { address, OBJECT_STRIDE, rungSlices } from "fec-decoder/src/schedule.ts";
 import { connect } from "../src/connect.ts";
 import { BlockCollector, countedBlocks, leastLastBlock, type Arrival } from "../src/collector.ts";
 import { blocksInInterval, missedByFetch, type SeenItem } from "../src/fetch-check.ts";
 import { MediaBlocks, unpackLocObject } from "../src/media.ts";
 import { readVideoTrack } from "../src/mp4.ts";
 import { SOURCE_TRACK } from "../src/producer.ts";
+import { traceText, type TraceBlock } from "../src/trace.ts";
 
 const { values: a } = parseArgs({
   options: {
     url: { type: "string" }, hash: { type: "string" }, ns: { type: "string" }, media: { type: "string" },
     take: { type: "string", default: "3" }, secs: { type: "string", default: "15" },
     "expect-all": { type: "boolean", default: false }, "expect-recovered": { type: "string" },
-    "blocks-out": { type: "string" }, "catalog-fetch": { type: "boolean", default: false },
+    "blocks-out": { type: "string" }, "trace-out": { type: "string" }, "catalog-fetch": { type: "boolean", default: false },
     fetch: { type: "string", multiple: true }, "fetch-secs": { type: "string", default: "30" },
     "interval-secs": { type: "string" },
   },
@@ -67,7 +69,7 @@ const fetchSpecs = (a.fetch ?? []).map((f) => {
 });
 if (!a.url || !a.ns || !a.media || (fetchSpecs.length && a["interval-secs"] !== undefined)) {
   console.error("usage: node scripts/subscribe-check.ts --url URL [--hash HEX] --ns NS --media CLIP.mp4 [--take N] [--secs S] "
-    + "[--expect-all] [--expect-recovered MIN] [--blocks-out FILE] [--catalog-fetch] "
+    + "[--expect-all] [--expect-recovered MIN] [--blocks-out FILE] [--trace-out FILE] [--catalog-fetch] "
     + "[--fetch TRACK:G0-G1[:desc] ... [--fetch-secs 30] | --interval-secs D]");
   process.exit(2);
 }
@@ -75,6 +77,7 @@ if (!a.url || !a.ns || !a.media || (fetchSpecs.length && a["interval-secs"] !== 
 const wall = () => performance.timeOrigin + performance.now();
 const say = (l: string) => console.error(`${new Date().toISOString()} [sub] ${l}`);
 const te = new TextEncoder(), td = new TextDecoder();
+const wallMs = Date.now(), perfMs = performance.now();
 const ns = [te.encode(a.ns)];
 
 // Datagrams can arrive before subscribeTrack() resolves with the alias: keep them by alias.
@@ -222,6 +225,7 @@ const perBlock: Record<number, Record<string, string>> = {};
 const blockStats = new Map<number, { expected: number; received: number; delay?: number; lost: boolean }>();
 /** A decoded block and its slot (wall-clock ms), to place the other blocks' slots. */
 let slotRef: { block: number; slotMs: number } | undefined;
+const traceBlocks: TraceBlock[] = [];
 for (const b of ids) {
   // k from the block's own datagrams, or (none arrived) from the clip's LOC objects
   const g = got.get(b) ?? {};
@@ -248,10 +252,15 @@ for (const b of ids) {
     }
   }
   perBlock[b] = Object.fromEntries(Object.entries(expect).map(([t, n]) => [t, `${g[t] ?? 0}/${n}`]));
-  if (!collector.sizes(b)) { tally.missing++; perBlock[b].status = "missing"; lostDetail.push(`block ${b}: no datagram`); continue; }
+  if (!collector.sizes(b)) {
+    tally.missing++; perBlock[b].status = "missing"; lostDetail.push(`block ${b}: no datagram`);
+    traceBlocks.push({ block: b, status: "missing", sent: Object.values(expect) });
+    continue;
+  }
   const r = collector.decode(b);
   tally[r.status]++;
   perBlock[b].status = r.status;
+  traceBlocks.push({ block: b, status: r.status, sent: Object.values(expect) });
   if (r.status === "lost") { lostDetail.push(`block ${b}: k ${r.k} source ${r.source} repair ${r.repair}`); continue; }
   stats.lost = false;
   const slotMs = Number(decodePropertyBlock(unpackLocObject(r.objects[0]).props, 0, { profile: "d18-delta-vi64" }).entries[0].value) / 1000;
@@ -371,4 +380,27 @@ const out = {
 };
 console.log(JSON.stringify(out, null, 1));
 if (a["blocks-out"]) writeFileSync(a["blocks-out"], JSON.stringify(perBlock, null, 0).replace(/},/g, "},\n") + "\n");
+if (a["trace-out"]) {
+  // A rung's datagram's index in its track: its global repair index less the rung slice's start.
+  const starts = new Map<number, number[]>();
+  const startOf = (b: number, track: string) => {
+    const r = fec.rungs.indexOf(track);
+    if (r < 0) return 0;
+    if (!starts.has(b)) {
+      const sizes = collector.sizes(b);
+      starts.set(b, sizes ? rungSlices(layoutBlock(sizes).k, fec.rungFractions).map((s) => s.start) : []);
+    }
+    return starts.get(b)![r] ?? NaN;
+  };
+  const datagrams = received.map(([alias, group, object, payload, at]) => {
+    const track = aliasTrack.get(alias) ?? `alias${alias}`, block = blockOf(group, object);
+    const j = bpg === 1 ? object : object % OBJECT_STRIDE;
+    return { track, group, object, block, index: j - startOf(block, track), bytes: payload.length, at };
+  });
+  writeFileSync(a["trace-out"], traceText({
+    header: { trace: 1, wallMs, perfMs, readyMs: tReady, url: a.url, ns: a.ns, blockSeconds: fec.blockSeconds,
+      blocksPerGroup: bpg, rungFractions: fec.rungFractions.slice(0, take), tracks: want },
+    datagrams, blocks: traceBlocks,
+  }));
+}
 process.exit(failures.length ? 1 : 0);
