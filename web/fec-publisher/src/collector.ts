@@ -3,7 +3,7 @@
 
 import { recoverSymbols } from "fec-decoder/src/decoder.ts";
 import { fromSymbols, layoutBlock } from "fec-decoder/src/layout.ts";
-import { OBJECT_STRIDE } from "fec-decoder/src/schedule.ts";
+import { OBJECT_STRIDE, rungSlices } from "fec-decoder/src/schedule.ts";
 import { parseRepairObject } from "fec-decoder/src/wire.ts";
 import { SOURCE_TRACK } from "./producer.ts";
 
@@ -84,4 +84,42 @@ export function leastLastBlock(arrivals: Arrival[], ready: number, secs: number,
   let first = Infinity;
   for (const { block, at } of arrivals) if (at >= ready) first = Math.min(first, block);
   return first === Infinity ? undefined : first + Math.floor(secs / blockS * (1 - slack)) - 3;
+}
+
+/** One finished block of the Playa FEC stage's block log (`FecBlockRecord`). */
+export interface StageBlock {
+  id: number; k: number; received: number; repair: number;
+  outcome: "whole" | "recovered" | "abandoned" | "missing"; atMs: number;
+}
+
+export interface CountedStageBlocks {
+  blocks: number; firstBlock: number | null; lastBlock: number | null;
+  whole: number; recovered: number; abandoned: number; missing: number; sourceLost: number;
+}
+
+/**
+ * A player's block log counted the way `countedBlocks` counts a late subscriber's: the stage's first
+ * block is the join (a relay may start the rungs at it and the source at the next block, or the source
+ * mid-block) and is
+ * reported apart, with its source received of k, its repair held when it finished of the taken rungs'
+ * slices (`rungFracs`), and when it finished in ms after `originMs` (null without one); the rest are tallied.
+ */
+export function splitJoinBlock(log: StageBlock[], rungFracs: number[], originMs?: number) {
+  const [join, ...rest] = log;
+  const counted: CountedStageBlocks = {
+    blocks: rest.length, firstBlock: rest[0]?.id ?? null, lastBlock: rest.at(-1)?.id ?? null,
+    whole: 0, recovered: 0, abandoned: 0, missing: 0, sourceLost: 0,
+  };
+  for (const b of rest) {
+    counted[b.outcome]++;
+    counted.sourceLost += Math.max(0, b.k - b.received);
+  }
+  const repair = join?.k && rungFracs.length ? rungSlices(join.k, rungFracs).at(-1)!.stop : 0;
+  return {
+    join: join ? {
+      block: join.id, outcome: join.outcome, k: join.k, source: `${join.received}/${join.k}`, repair: `${join.repair}/${repair}`,
+      finishedMs: originMs === undefined ? null : Math.round(join.atMs - originMs),
+    } : null,
+    counted, rest,
+  };
 }

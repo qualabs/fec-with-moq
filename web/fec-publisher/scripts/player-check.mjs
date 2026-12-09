@@ -3,6 +3,8 @@
 // counters) with the checks below, and exits 1 if one fails: at least --min-frames frames decoded (1);
 // with the FEC stage on, at most --max-abandoned blocks (0) abandoned or missing, at any loss; with
 // --drop-src P > 0 (the loss the publisher was started with) also source lost and blocks recovered.
+// The stage's first block is the join: it is printed apart (joinBlock, its repair against the slices
+// of the publisher's --rungs that --fec takes) and left out of those checks (splitJoinBlock).
 // --demo opens demo.html instead (Playa's default catalogBootstrap, no cb) and reads
 // the player's stats and fecStats() from it. --bootstrap-clean runs Playa at the debug log level and
 // fails if its catalog bootstrap left the SUBSCRIBE plus Joining FETCH path: a `[catalog-bootstrap]
@@ -11,16 +13,17 @@
 // (PLAYA=/path/to/moq-playa, after its pnpm install).
 //
 //   PLAYA=... node scripts/player-check.mjs --page http://127.0.0.1:8283 --url URL --ns NS --hash HEX
-//     [--fec 3] [--cb subscribe|auto] [--demo] [--drop-src P] [--max-abandoned N] [--min-frames N] [--secs 30]
+//     [--fec 3] [--rungs 0.15,0.15,0.15] [--cb subscribe|auto] [--demo] [--drop-src P] [--max-abandoned N] [--min-frames N] [--secs 30]
 //     [--bootstrap-clean] [--log warn] [--console 15] [--chrome /usr/bin/google-chrome]
 
 import { createRequire } from "node:module";
 import { parseArgs } from "node:util";
+import { splitJoinBlock } from "../src/collector.ts";
 
 const { values: a } = parseArgs({
   options: {
     page: { type: "string" }, url: { type: "string" }, ns: { type: "string" }, hash: { type: "string" },
-    fec: { type: "string", default: "3" }, cb: { type: "string", default: "subscribe" },
+    fec: { type: "string", default: "3" }, rungs: { type: "string", default: "0.15,0.15,0.15" }, cb: { type: "string", default: "subscribe" },
     secs: { type: "string", default: "30" }, log: { type: "string", default: "warn" },
     chrome: { type: "string", default: "/usr/bin/google-chrome" },
     demo: { type: "boolean", default: false }, "drop-src": { type: "string", default: "0" },
@@ -63,14 +66,16 @@ const gaps = draws.slice(1).map((t, i) => t - draws[i]);
 const fec = run?.fec;
 const keep = ["blocksSeen", "blocksWhole", "blocksRecovered", "blocksAbandoned", "blocksMissing", "blocksSkipped",
   "framesReleased", "framesDropped", "sourceSymbols", "sourceLost", "repairSymbols", "decodeCount", "decodeFailures"];
+const split = fec ? splitJoinBlock(fec.blockLog ?? [], a.rungs.split(",").filter(Boolean).map(Number).slice(0, Number(a.fec)), run.timeOrigin) : null;
+const counted = split?.counted;
 const drop = Number(a["drop-src"]), maxAbandoned = Number(a["max-abandoned"]), minFrames = Number(a["min-frames"]);
 const checks = [[`framesDecoded >= ${minFrames}`, (last.framesDecoded ?? 0) >= minFrames]];
 if (a.fec !== "") {
-  checks.push([`fec.blocksAbandoned + fec.blocksMissing <= ${maxAbandoned}`,
-    fec != null && (fec.blocksAbandoned ?? 0) + (fec.blocksMissing ?? 0) <= maxAbandoned]);
+  checks.push(["fecCounted.blocks > 0", (counted?.blocks ?? 0) > 0], [`fecCounted.abandoned + fecCounted.missing <= ${maxAbandoned}`,
+    counted != null && counted.abandoned + counted.missing <= maxAbandoned]);
 }
 if (drop > 0) {
-  checks.push(["fec.sourceLost > 0", (fec?.sourceLost ?? 0) > 0], ["fec.blocksRecovered > 0", (fec?.blocksRecovered ?? 0) > 0]);
+  checks.push(["fecCounted.sourceLost > 0", (counted?.sourceLost ?? 0) > 0], ["fecCounted.recovered > 0", (counted?.recovered ?? 0) > 0]);
 }
 const bootstrap = consoleLines.filter((l) => l.includes("[catalog-bootstrap]"));
 if (a["bootstrap-clean"]) {
@@ -90,7 +95,9 @@ console.log(JSON.stringify({
   frameDraws: draws.length, maxGapMs: Math.round(Math.max(0, ...gaps)), gapsOver100ms: gaps.filter((g) => g > 100).length,
   errors: run?.errors,
   fec: fec ? Object.fromEntries(keep.map((k) => [k, fec[k]])) : null,
-  fecNotWhole: (fec?.blockLog ?? []).filter((b) => b.outcome !== "whole" && b.outcome !== "recovered").slice(0, 10),
+  joinBlock: split?.join ?? null,
+  fecCounted: counted ?? null,
+  fecNotWhole: (split?.rest ?? []).filter((b) => b.outcome !== "whole" && b.outcome !== "recovered").slice(0, 10),
   firstDrawAtMs: draws[0] ?? null,
   gapsOver100msAt: draws.slice(1).map((t, i) => [Math.round(draws[i]), Math.round(t - draws[i])]).filter(([, g]) => g > 100),
   demoLog: run?.demoLog,

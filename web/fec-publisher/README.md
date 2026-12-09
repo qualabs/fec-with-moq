@@ -169,11 +169,11 @@ How it sends:
 | `src/publisher.ts` | announce, answer SUBSCRIBE and the catalog's FETCH, send the catalog and the blocks |
 | `src/fetch.ts` | a catalog FETCH's range against the groups held: the objects, the unknown range, FETCH_OK's End Location |
 | `src/filter.ts` | a SUBSCRIBE's filter, its window from the Largest Object, SUBSCRIBE_OK's LARGEST_OBJECT |
-| `src/collector.ts` | the other end, for checks: datagrams back into blocks, decoded with `web/fec-decoder` |
+| `src/collector.ts` | the other end, for checks: datagrams back into blocks, decoded with `web/fec-decoder`; the blocks counted after a join |
 | `src/connect.ts` | the draft-18 `MoqtConnection` over the FAILS WebTransport client, pinned to the relay's certificate hash; the session's datagram ceiling and QUIC datagram counters |
 | `src/cli.ts`, `src/options.ts` | the publisher's command line and its options and defaults |
 | `scripts/subscribe-check.ts` | a Node subscriber through the relay: counts objects per track, compares each block's datagrams with what was sent, rebuilds each block and compares its frames with the clip |
-| `scripts/player-check.mjs` | the Playa FEC test page (moq-playa `fec-with-moq-v2`), headless in the system Chrome |
+| `scripts/player-check.mjs` | the Playa FEC test page (moq-playa `fec-with-moq-v2`), headless in the system Chrome; the FEC stage's join block reported apart |
 
 ## Tests
 
@@ -259,11 +259,11 @@ npx --yes http-server examples/dist -a 127.0.0.1 -p PAGE_PORT                   
 ```
 
 `player-check` loads Playwright from that checkout's `node_modules`, so `PLAYA` must be the checkout
-where `pnpm install` ran:
+where `pnpm install` ran. It also imports `src/collector.ts`, so it needs this package's `npm install`:
 
 ```sh
 PLAYA=/path/to/moq-playa node scripts/player-check.mjs --page http://127.0.0.1:PAGE_PORT \
-  --url https://127.0.0.1:4473/moq-relay --ns NS --hash $HASH --fec 3 [--cb subscribe|auto | --demo] \
+  --url https://127.0.0.1:4473/moq-relay --ns NS --hash $HASH --fec 3 [--rungs 0.15,0.15,0.15] [--cb subscribe|auto | --demo] \
   [--drop-src 0.05] [--max-abandoned 0] [--min-frames 900] [--bootstrap-clean] --secs 30
 ```
 
@@ -271,10 +271,25 @@ PLAYA=/path/to/moq-playa node scripts/player-check.mjs --page http://127.0.0.1:P
 the player plays the plain `video` track). The output is
 the page's record: state, frames decoded, gaps between drawn frames, and the FEC stage's counters
 (`blocksWhole`, `blocksRecovered`, `blocksAbandoned`, `sourceLost`, `repairSymbols`), with `ok` and the
-checks that `failed`; it exits 1 if one fails. At least `--min-frames` frames (1) must be decoded. With
-the FEC stage on, at most `--max-abandoned` blocks (0) may be abandoned or missing, at any loss; with
-`--drop-src P` (the loss the publisher was started with) the FEC stage must also have lost source and
-recovered blocks. The frames floor is the caller's: 30 s of a 60 fps clip is 1800 frames. On the
+checks that `failed`; it exits 1 if one fails.
+
+The stage's first block is the join, and it is reported apart in `joinBlock`, as `subscribe-check`
+leaves its join out of the counted blocks. A late joiner is served from moqx's upstream subscriptions.
+These can start the rungs at a block and `src` at the next one, or (moqx 68fb30e) start `src` in the
+middle of a block's group. Either way the join block can arrive short of k, and the stage abandons it
+at the deadline. `joinBlock` holds the block, its
+outcome, its source received of k, its repair held when it finished of the slices of the first
+`--fec` rungs of `--rungs` (the publisher's), and when it finished, in ms after the page's time origin
+(null with `--demo`). A whole block finishes before its repair arrives, so `0/9` repair is usual there.
+At 1080p the blocks before the first key frame are dropped unlogged, so the join is the first block of
+the first group. `fecCounted` tallies the stage's other finished blocks (`whole`, `recovered`,
+`abandoned`, `missing`, `sourceLost`), and `fecNotWhole` lists the first ten of them not whole. `fec`
+keeps the stage's own counters, join included; the page copies them every 100 ms while the block log
+is live, so they can lag `joinBlock` and `fecCounted` by a block.
+
+At least `--min-frames` frames (1) must be decoded. With the FEC stage on, at least one block must be
+counted and at most `--max-abandoned` of them (0) may be abandoned or missing, at any loss; with `--drop-src P` (the loss the publisher
+was started with) the counted blocks must also have lost source and been recovered. The frames floor is the caller's: 30 s of a 60 fps clip is 1800 frames. On the
 shared, loaded 4-CPU machine, headless Chrome decoded 1738 to 1776 of them at 360p but
 only 104 and 335 at 1080p, so there a 1080p run checks the FEC stage, not playback. `--demo` opens `demo.html` instead, which uses Playa's default
 `catalogBootstrap`. `--bootstrap-clean` runs Playa at the debug log level and fails if its catalog
