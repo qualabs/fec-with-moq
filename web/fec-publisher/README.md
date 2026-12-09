@@ -279,6 +279,9 @@ per block, GSO off) is 3 runs per cell on a quiet 8-CPU machine:
 | bursts, ~3 % average | – | 0.5 % / 0.6 % |
 | 1080p, random 3 % | 95.2 % / 23.1 % | 0 % / 0 % |
 
+A 1080p control run on the same machine with no added loss lost 0 of 159 blocks at the Node subscriber and 0 of 151 at
+the player, so the 1080p losses above come from the added loss.
+
 - Without repair, block loss follows 1 − (1 − p)^n, with n the source datagrams per block: 19 at 360p
   (17 % at 1 % loss, 62 % at 5 %), about 100 at 1080p. The 360p runs were all made with repair.
 - Under random loss, the 18 runs at 360p lost one block, at the Node subscriber only, which had received
