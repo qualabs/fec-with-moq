@@ -33,7 +33,8 @@
 //
 // --blocks-out writes every counted block's datagrams per track (received/sent) and its outcome, to
 // set beside another subscriber's view of the same blocks. --trace-out writes every datagram received
-// with its arrival time, and every counted block's datagrams sent and outcome (src/trace.ts).
+// with its arrival time, every counted block's datagrams sent, outcome and object sizes, and the slot
+// reference that places each frame's LOC timestamp (src/trace.ts).
 //
 // blockDelayMs is each decoded block's delay, from its slot (its first frame's LOC timestamp) to the
 // arrival of the datagram that made it decodable (its k-th): the same clock on both ends, so run it on
@@ -229,7 +230,8 @@ const traceBlocks: TraceBlock[] = [];
 for (const b of ids) {
   // k from the block's own datagrams, or (none arrived) from the clip's LOC objects
   const g = got.get(b) ?? {};
-  const k = layoutBlock(collector.sizes(b) ?? media.objects(b, Date.now() * 1000).map((o) => o.length)).k;
+  const sizes = collector.sizes(b) ?? media.objects(b, Date.now() * 1000).map((o) => o.length);
+  const k = layoutBlock(sizes).k;
   const slices = rungSlices(k, fec.rungFractions);
   const expect: Record<string, number> = { [SOURCE_TRACK]: k };
   for (let r = 0; r < take; r++) expect[fec.rungs[r]] = slices[r].stop - slices[r].start;
@@ -254,13 +256,13 @@ for (const b of ids) {
   perBlock[b] = Object.fromEntries(Object.entries(expect).map(([t, n]) => [t, `${g[t] ?? 0}/${n}`]));
   if (!collector.sizes(b)) {
     tally.missing++; perBlock[b].status = "missing"; lostDetail.push(`block ${b}: no datagram`);
-    traceBlocks.push({ block: b, status: "missing", sent: Object.values(expect) });
+    traceBlocks.push({ block: b, status: "missing", sent: Object.values(expect), sizes });
     continue;
   }
   const r = collector.decode(b);
   tally[r.status]++;
   perBlock[b].status = r.status;
-  traceBlocks.push({ block: b, status: r.status, sent: Object.values(expect) });
+  traceBlocks.push({ block: b, status: r.status, sent: Object.values(expect), sizes });
   if (r.status === "lost") { lostDetail.push(`block ${b}: k ${r.k} source ${r.source} repair ${r.repair}`); continue; }
   stats.lost = false;
   const slotMs = Number(decodePropertyBlock(unpackLocObject(r.objects[0]).props, 0, { profile: "d18-delta-vi64" }).entries[0].value) / 1000;
@@ -398,8 +400,9 @@ if (a["trace-out"]) {
     return { track, group, object, block, index: j - startOf(block, track), bytes: payload.length, at };
   });
   writeFileSync(a["trace-out"], traceText({
-    header: { trace: 1, wallMs, perfMs, readyMs: tReady, url: a.url, ns: a.ns, blockSeconds: fec.blockSeconds,
-      blocksPerGroup: bpg, rungFractions: fec.rungFractions.slice(0, take), tracks: want },
+    header: { trace: 2, wallMs, perfMs, timeOriginMs: performance.timeOrigin, readyMs: tReady, url: a.url, ns: a.ns,
+      blockSeconds: fec.blockSeconds, blocksPerGroup: bpg, blockObjects: fec.blockObjects, slotRef: slotRef ?? null,
+      rungFractions: fec.rungFractions.slice(0, take), tracks: want },
     datagrams, blocks: traceBlocks,
   }));
 }
