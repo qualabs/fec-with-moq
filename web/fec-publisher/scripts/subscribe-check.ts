@@ -22,7 +22,7 @@
 // set beside another subscriber's view of the same blocks.
 //
 // A catalog whose x-fec names no code this check decodes is refused (exit 2). Datagrams are decoded with
-// the code it names; one of another codec counts as malformed.
+// the code it names; one of another codec is dropped, left out of what arrived, and fails the run.
 
 import { readFileSync, writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
@@ -30,7 +30,7 @@ import { RequestError18, type ControlMessage } from "@openmoq/transport";
 import { layoutBlock } from "fec-decoder/src/layout.ts";
 import { address, rungSlices } from "fec-decoder/src/schedule.ts";
 import { connect } from "../src/connect.ts";
-import { catalogCollector, countedBlocks, leastLastBlock, type Arrival } from "../src/collector.ts";
+import { catalogCollector, countedBlocks, gather, leastLastBlock } from "../src/collector.ts";
 import { MediaBlocks, unpackLocObject } from "../src/media.ts";
 import { readVideoTrack } from "../src/mp4.ts";
 import { SOURCE_TRACK } from "../src/producer.ts";
@@ -119,7 +119,7 @@ await Promise.race([gotCatalog, new Promise((_, rej) => setTimeout(() => rej(new
 const src = catalog!.tracks.find((t) => t.packaging === "x-fec-source")!;
 const fec = src["x-fec"] as { blocksPerGroup: number; blockObjects: number; blockSeconds: number; rungs: string[];
   rungFractions: number[]; scheme?: string; codec?: number };
-// The decoder is the one the catalog names; a datagram of another codec counts as malformed.
+// The decoder is the one the catalog names; a datagram of another codec is dropped and fails the run.
 const named = catalogCollector(fec, fec.blocksPerGroup);
 if ("refused" in named) {
   say(`REFUSED catalog: ${named.refused}`);
@@ -142,19 +142,9 @@ if (catalogFetch) await Promise.race([fetchDone, new Promise((r) => setTimeout(r
 await close();
 
 const bpg = fec.blocksPerGroup;
-const blockOf = (group: number, object: number) => bpg === 1 ? group : group * bpg + Math.floor(object / 256);
-const arrivals: Arrival[] = [];
-const got = new Map<number, Record<string, number>>();
-for (const [alias, group, object, payload, at] of received) {
-  const track = aliasTrack.get(alias) ?? `alias${alias}`;
-  counts[track] = (counts[track] ?? 0) + 1;
-  collector.add(track, group, object, payload);
-  const b = blockOf(group, object);
-  arrivals.push({ track, block: b, at });
-  const g = got.get(b) ?? {};
-  g[track] = (g[track] ?? 0) + 1;
-  got.set(b, g);
-}
+const { counts: fecCounts, got, arrivals } = gather(collector, received.map(([alias, group, object, payload, at]) =>
+  ({ track: aliasTrack.get(alias) ?? `alias${alias}`, group, object, payload, at })), bpg);
+for (const [t, n] of Object.entries(fecCounts)) counts[t] = (counts[t] ?? 0) + n;
 const ids = countedBlocks(arrivals, want, tReady);
 
 const clip = readVideoTrack(new Uint8Array(readFileSync(a.media)));
@@ -204,6 +194,8 @@ const least = leastLastBlock(arrivals, tReady, Number(a.secs), fec.blockSeconds)
 if (ids.length && least !== undefined && ids.at(-1)! < least) {
   failures.push(`last counted block ${ids.at(-1)} short of ${least} (${a.secs} s at ${fec.blockSeconds} s a block)`);
 }
+const codecWhy = collector.codecFailure();
+if (codecWhy) failures.push(codecWhy);
 if (tally.frameMismatch) failures.push(`${tally.frameMismatch} frame(s) differ from the clip`);
 if (a["expect-all"] && sent.received < sent.expected) failures.push(`${sent.expected - sent.received} datagram(s) missing`);
 let fetchOut: Record<string, unknown> | undefined;
@@ -235,7 +227,7 @@ if (a["expect-recovered"] !== undefined) {
 const out = {
   tracks: counts, scheme: fec.scheme, codec, blocksChecked: ids.length, firstBlock: ids[0] ?? null, lastBlock: ids.at(-1) ?? null,
   leastLastBlock: least ?? null,
-  ...tally, malformed: collector.malformed, datagrams: sent, shortDetail, lostDetail: lostDetail.slice(0, 20),
+  ...tally, malformed: collector.malformed, codecMismatch: collector.codecMismatch, datagrams: sent, shortDetail, lostDetail: lostDetail.slice(0, 20),
   ...(fetchOut ? { catalogFetch: fetchOut } : {}),
   ok: failures.length === 0, failures,
 };
