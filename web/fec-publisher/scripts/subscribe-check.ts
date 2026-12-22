@@ -24,6 +24,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { RequestError18, type ControlMessage } from "@openmoq/transport";
+import { xFecCodec } from "fec-decoder/src/catalog.ts";
 import { layoutBlock } from "fec-decoder/src/layout.ts";
 import { address, rungSlices } from "fec-decoder/src/schedule.ts";
 import { connect } from "../src/connect.ts";
@@ -115,7 +116,15 @@ await Promise.race([gotCatalog, new Promise((_, rej) => setTimeout(() => rej(new
 
 const src = catalog!.tracks.find((t) => t.packaging === "x-fec-source")!;
 const fec = src["x-fec"] as { blocksPerGroup: number; blockObjects: number; blockSeconds: number; rungs: string[];
-  rungFractions: number[] };
+  rungFractions: number[]; scheme?: string; codec?: number };
+// The decoder is the one the catalog names; a datagram of another codec counts as malformed.
+const codec = xFecCodec(fec);
+if (codec === undefined) {
+  say(`REFUSED catalog: scheme ${fec.scheme} codec ${fec.codec} is not a code this check decodes`);
+  await close();
+  process.exit(2);
+}
+say(`catalog scheme ${fec.scheme} codec ${codec}`);
 const take = Math.min(Number(a.take), fec.rungs.length);
 const want = [SOURCE_TRACK, ...fec.rungs.slice(0, take)];
 for (const name of want) {
@@ -131,7 +140,7 @@ await close();
 
 const bpg = fec.blocksPerGroup;
 const blockOf = (group: number, object: number) => bpg === 1 ? group : group * bpg + Math.floor(object / 256);
-const collector = new BlockCollector(bpg);
+const collector = new BlockCollector(bpg, codec);
 const arrivals: Arrival[] = [];
 const got = new Map<number, Record<string, number>>();
 for (const [alias, group, object, payload, at] of received) {
@@ -222,7 +231,7 @@ if (a["expect-recovered"] !== undefined) {
   if (tally.lost + tally.missing) failures.push(`${tally.lost + tally.missing} block(s) lost`);
 }
 const out = {
-  tracks: counts, blocksChecked: ids.length, firstBlock: ids[0] ?? null, lastBlock: ids.at(-1) ?? null,
+  tracks: counts, scheme: fec.scheme, codec, blocksChecked: ids.length, firstBlock: ids[0] ?? null, lastBlock: ids.at(-1) ?? null,
   leastLastBlock: least ?? null,
   ...tally, malformed: collector.malformed, datagrams: sent, shortDetail, lostDetail: lostDetail.slice(0, 20),
   ...(fetchOut ? { catalogFetch: fetchOut } : {}),
