@@ -24,3 +24,8 @@ test("pacing: the source and the repair fractions must fit in one block period",
   assert.match(pacingError(0, -0.1)!, /^--pace-repair -0.1: /);
   assert.match(pacingError(Number("x"), 0)!, /^--pace-source NaN: /);
 });
+
+test("--coder: Reed-Solomon (isal) by default, swif when asked", () => {
+  assert.equal(parseArgs({ args: [], options: PUBLISHER_OPTIONS }).values.coder, "isal");
+  assert.equal(parseArgs({ args: ["--coder", "swif"], options: PUBLISHER_OPTIONS }).values.coder, "swif");
+});

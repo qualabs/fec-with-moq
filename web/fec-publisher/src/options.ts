@@ -9,6 +9,7 @@ export const PUBLISHER_OPTIONS = {
   secs: { type: "string" }, "catalog-interval": { type: "string", default: "2" },
   "plain-track": { type: "string", default: "video" },
   "pace-source": { type: "string", default: "0.5" }, "pace-repair": { type: "string", default: "0.4" },
+  coder: { type: "string", default: "isal" },
 } as const;
 
 /**
