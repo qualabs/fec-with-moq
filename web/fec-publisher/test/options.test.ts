@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { parseArgs } from "node:util";
-import { pacingError, PUBLISHER_OPTIONS } from "../src/options.ts";
+import { coderError, pacingError, PUBLISHER_OPTIONS } from "../src/options.ts";
 
 test("pacing is on by default, and 0 still turns it off", () => {
   const on = parseArgs({ args: [], options: PUBLISHER_OPTIONS }).values;
@@ -28,4 +28,10 @@ test("pacing: the source and the repair fractions must fit in one block period",
 test("--coder: Reed-Solomon (isal) by default, swif when asked", () => {
   assert.equal(parseArgs({ args: [], options: PUBLISHER_OPTIONS }).values.coder, "isal");
   assert.equal(parseArgs({ args: ["--coder", "swif"], options: PUBLISHER_OPTIONS }).values.coder, "swif");
+});
+
+test("--coder: only isal and swif are accepted", () => {
+  assert.equal(coderError("isal"), undefined);
+  assert.equal(coderError("swif"), undefined);
+  for (const bad of ["zfec", "rs", "SWIF", "", "toString", "__proto__"]) assert.match(coderError(bad)!, /^--coder .*: isal \(Reed-Solomon\) or swif$/);
 });

@@ -1,6 +1,8 @@
 // The publisher's command-line options (src/cli.ts). Pacing is on by default: back to back, FAILS
 // loses datagrams at a realistic bitrate (README, "Pacing").
 
+import { FEC_CODERS } from "fec-decoder/src/catalog.ts";
+
 export const PUBLISHER_OPTIONS = {
   url: { type: "string" }, hash: { type: "string" }, ns: { type: "string" }, media: { type: "string" },
   objects: { type: "string", default: "12" }, gap: { type: "string", default: "0.2" },
@@ -11,6 +13,11 @@ export const PUBLISHER_OPTIONS = {
   "pace-source": { type: "string", default: "0.5" }, "pace-repair": { type: "string", default: "0.4" },
   coder: { type: "string", default: "isal" },
 } as const;
+
+/** Why --coder can't be used, or undefined: isal (Reed-Solomon) or swif. */
+export function coderError(name: string): string | undefined {
+  if (!Object.hasOwn(FEC_CODERS, name)) return `--coder ${name}: isal (Reed-Solomon) or swif`;
+}
 
 /**
  * Why --pace-source / --pace-repair can't be used, or undefined. Each is a fraction of the block period
