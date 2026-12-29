@@ -259,6 +259,7 @@ How it sends:
 | `src/filter.ts` | a SUBSCRIBE's filter, its window from the Largest Object, SUBSCRIBE_OK's LARGEST_OBJECT |
 | `src/collector.ts` | the other end, for checks: datagrams back into blocks, decoded with the code the catalog names (`catalogCollector`), datagrams of another codec dropped and counted apart (`gather`) |
 | `src/fetch-check.ts` | `subscribe-check --fetch`'s verdict: what the subscription got that a FETCH answer neither carried nor covered with an unknown range; the blocks of the FETCH interval |
+| `src/trace.ts` | `subscribe-check --trace-out`'s format: each datagram's arrival, each counted block's sent counts, outcome and object sizes (`traceText`, `parseTrace`) |
 | `src/connect.ts` | the draft-18 `MoqtConnection` over the FAILS WebTransport client, pinned to the relay's certificate hash; the session's datagram ceiling and QUIC datagram counters |
 | `src/cli.ts`, `src/options.ts` | the publisher's command line and its options and defaults |
 | `scripts/subscribe-check.ts` | a Node subscriber through the relay: counts objects per track, compares each block's datagrams with what was sent, rebuilds each block with the catalog's code and compares its frames with the clip; FETCHes `src` and rung ranges and checks them against the subscription |
@@ -350,9 +351,18 @@ datagram loss, the lost blocks and `blockDelayMs` again over the blocks whose sl
 first FETCH sent and the last one ended (`interval.blocks`, first and last block); `--interval-secs D`,
 for a run without `--fetch`, stays subscribed D seconds after `--secs` and measures that stretch.
 
+`--trace-out FILE` writes a trace of the run (`src/trace.ts`, read back with `parseTrace`). Line 1 is a
+JSON header: `trace: 2`, the format version; the subscriber's clocks (`wallMs`, `perfMs`, `timeOriginMs`),
+`readyMs` (the last rung's SUBSCRIBE_OK), `url`, `ns`, the catalog's `blockSeconds`, `blocksPerGroup`
+and `blockObjects`, `slotRef` (the first decoded block and its first frame's LOC timestamp, from which
+every frame's timestamp follows), the taken `rungFractions` and `tracks`. Then a `d` line per datagram
+received (track, group, object, block, index in the block's track, bytes, arrival in ms on
+`performance.now()`), and per counted block a `b` line (its outcome and the datagrams each track sent)
+followed by an `o` line (its source object sizes).
+
 ```sh
 node scripts/subscribe-check.ts --url https://127.0.0.1:4473/moq-relay --hash $HASH --ns NS --media $RUN/clip.mp4 \
-  --take 3 --secs 10 [--expect-all | --expect-recovered 1] [--catalog-fetch] [--fetch src:G0-G1 ...]
+  --take 3 --secs 10 [--expect-all | --expect-recovered 1] [--catalog-fetch] [--fetch src:G0-G1 ...] [--trace-out FILE]
 ```
 
 **Check FETCH for `src` and the rungs through moqx.** Checks 1 to 4 below passed against moqx `68fb30e`,
